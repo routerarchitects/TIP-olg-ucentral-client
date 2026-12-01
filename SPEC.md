@@ -1409,3 +1409,37 @@ The uCentral client must not register a NATS responder for `status.get.<target>`
     *   `TestState_WiredOnlyRouter`: Validates that purely wired router telemetry emits `radios: []` without schema validation error.
 *   **Dual-Stack Interface Telemetry Tests (IPv4 & IPv6 Preservation):**
     *   `TestState_DualStack_IPv4_IPv6_Preservation`: Simulates downstream agent publishing dual-stack telemetry over NATS containing both `interfaces[].ipv4` (`addresses: ["192.168.1.1/24"]`, `dhcp_server`, `leases`) and `interfaces[].ipv6_addresses` as schema-compliant objects (`[{"address": "2001:db8::1/64", "valid": 3600}]`), plus `interfaces[].ipv6_leases` (`[{"addresses": ["2001:db8::100"], "hostname": "client-1"}]`). Verifies that uCentral Client state transformation preserves all IPv4 and IPv6 object structures verbatim across NATS-to-WebSocket conversion via lossless validated JSON forwarding without unmarshaling failures, schema violations, or silent field dropping.
+
+---
+
+## Health Reporting (`healthcheck`)
+
+The uCentral client bridges internal `health.<target>` NATS messages to the cloud `healthcheck` JSON-RPC notification, and supports on-demand `healthcheck` requests.
+
+### NATS Subscription (`pkg/nats/client.go`)
+- Replace the `SubscribeHealth` placeholder with a typed subscription to `agentcore.SubscribeHealth`, registered in `main.go` and during NATS client recovery.
+
+### Cloud Contract (`pkg/contracts/health.go`)
+
+```go
+type CloudHealthParams struct {
+    Serial      string          `json:"serial"`
+    UUID        uint64          `json:"uuid"`
+    Sanity      int             `json:"sanity"`
+    Data        json.RawMessage `json:"data,omitempty"`
+    RequestUUID string          `json:"request_uuid,omitempty"`
+}
+
+type CloudHealthNotification struct {
+    JSONRPC string            `json:"jsonrpc"`
+    Method  string            `json:"method"`
+    Params  CloudHealthParams `json:"params"`
+}
+```
+
+- `BuildCloudHealthNotification(...)` validates the payload, enforces `0 <= Sanity <= 100`, converts applied `UUID` to `uint64`, sets `Serial`, and strips internal NATS metadata.
+- `Data` carries the `network` (cloud-controlled) and `system` (mandatory device-level) check results verbatim; `ra-wlan-cloud-ucentralgw` (`AP_Process_healthcheck.cpp`) requires `uuid`, `sanity`, and `data`, stores `data` as raw JSON without strict schema validation, and correlates `request_uuid` when present.
+
+### Queueing & On-Demand Requests
+- **Periodic:** Enqueue at `PriorityHigh` (Priority 1) with a latest-value coalescer so stale snapshots do not accumulate during WebSocket disconnects.
+- **On-Demand:** Extend `CloudRequestCommandRequest.Validate()` and `cmd/ucentral-client/handler.go` to accept `"healthcheck"`, preserving `request_uuid` and bypassing periodic coalescing.

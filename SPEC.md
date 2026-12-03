@@ -1417,7 +1417,7 @@ The uCentral client must not register a NATS responder for `status.get.<target>`
 The uCentral client bridges internal `health.<target>` NATS messages to the cloud `healthcheck` JSON-RPC notification (periodic reporting only; on-demand `healthcheck` is deferred to a separate requirement).
 
 ### NATS Subscription (`pkg/nats/client.go`)
-- Replace the `SubscribeHealth` placeholder with a typed subscription to `agentcore.SubscribeHealth`, registered in `main.go` and restored on NATS client recovery without duplicate subscriptions.
+- Replace the `SubscribeHealth` placeholder with a typed subscription to `agentcore.SubscribeHealth` on `cfg.NATS.Target` (supporting either a direct component such as `vyos` or a merged appliance target such as `appliance` from a Health Aggregator), registered in `main.go` and restored on NATS client recovery without duplicate subscriptions.
 
 ### Cloud Contract (`pkg/contracts/health.go`)
 

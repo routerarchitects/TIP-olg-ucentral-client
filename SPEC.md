@@ -1436,9 +1436,9 @@ type CloudHealthNotification struct {
 }
 ```
 
-- `BuildCloudHealthNotification(...)` validates the payload, enforces `0 <= Sanity <= 100`, converts applied `UUID` to `uint64` (`""` -> `0`; invalid numeric UUID -> reject), sets `Serial`, and strips internal NATS metadata.
-- `Data` is mandatory (defaulting to `{}` if empty) and carries `network` and `system` check results verbatim; `ra-wlan-cloud-ucentralgw` (`AP_Process_healthcheck.cpp`) requires `uuid`, `sanity`, and `data`, and stores `data` as raw JSON.
+- `BuildCloudHealthNotification(...)` validates the payload against `agentcore.HealthPayload`, enforces `0 <= Sanity <= 100`, converts applied `UUID` to `uint64` (`""` -> `0`; invalid numeric UUID -> reject), sets `Serial`, and strips internal NATS metadata from the wire payload.
+- `Data` is mandatory (defaulting to `{}` if empty) and carries the OLG-defined `network` + `system` check results (`agentcore.HealthPayload`) verbatim (config `metrics.health` follows OpenWiFi `metrics.health.yml`, while `ra-wlan-cloud-ucentralgw` `AP_Process_healthcheck.cpp` requires `uuid`, `sanity`, and `data` without strict `data` schema validation).
 
 ### Queueing & Reconnect Semantics
-- **Periodic:** Enqueue at `PriorityHigh` (Priority 1) using a single-slot latest-value coalescer before/within the scheduler so stale snapshots do not accumulate during WebSocket disconnects.
-- **Staleness & Metrics:** Discard expired periodic snapshots on WebSocket reconnect rather than replaying old data, and record drops/failures under a dedicated health metric (not `audit_delivery_failure`).
+- **External Single-Slot Coalescer:** Keep `HealthCoalescer` **outside** `PriorityScheduler` (since `PriorityScheduler` is strictly FIFO). Retain the NATS `Timestamp` internally alongside the prepared `CloudHealthNotification` until transmission.
+- **Freshness & Reconnect:** Only push to `PriorityHigh` (Priority 1) when the WebSocket is connected and ready to send. Right before transmission (including after WebSocket reconnect), check `now - Timestamp <= maxAge` (e.g., `2 × reporting_interval`, default `120s`); discard expired snapshots instead of replaying stale data, and record drops under a dedicated health failure metric (not `audit_delivery_failure`).

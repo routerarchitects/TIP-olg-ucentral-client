@@ -1417,9 +1417,10 @@ The uCentral client must not register a NATS responder for `status.get.<target>`
 The uCentral client owns the periodic health reporting timer and queries downstream health via NATS request/reply (`health.get.<HealthTarget>`) to build and send the cloud `healthcheck` JSON-RPC notification (periodic reporting only; on-demand `healthcheck` is deferred to a separate requirement).
 
 ### Timer-Driven Request/Reply Architecture (`pkg/nats/client.go`, `pkg/config`, `cmd/ucentral-client`)
-- **Reporting Timer & Interval:** `olg-ucentral-client` owns the periodic health reporting timer using `metrics.health.interval` (`interval >= 60`, no upper bound) from the **successfully applied configuration**, with an OLG-local default of **`120s`** (2 minutes).
-  - Reset the reporting timer when the applied reporting interval changes (a UUID change alone does **not** trigger immediate health reporting).
-  - Retain the previous reporting interval if configuration application fails.
+- **Reporting Timer & Interval:** `olg-ucentral-client` owns the periodic health reporting timer using `metrics.health.interval` (`60 <= interval <= 86400`, OLG-local default **`120s`**).
+  - Reject out-of-range intervals (`<= 0`, non-integer, `< 60s`, or `> 86400s`) during configuration validation **before** committing to JetStream KV (include boundary tests for `59`, `60`, `86400`, `86401`, and large integers).
+  - Reset the reporting timer using overflow-safe duration arithmetic when the applied reporting interval changes (a UUID change alone does **not** trigger immediate health reporting).
+  - Retain the previous reporting interval if validation or configuration application fails.
 - **Health Target:** Use an independent `cfg.NATS.HealthTarget` configuration field (default `"appliance"`, querying `health.get.appliance` served by `olg-host-ubuntu-natsagent`), keeping `cfg.NATS.Target` as `"vyos"` for config, status, and state operations. Standalone VyOS `health.get.vyos` responder support is deferred to a future phase (if `HealthTarget` is pointed at a target with no `health.get.<target>` responder, `RequestHealth` returns missing responder and emits the `health-provider` fallback report).
 - **Request Execution:** On every reporting cycle when the WebSocket is available, request health via `agentcore.RequestHealth(ctx, cfg.NATS.HealthTarget)` with a bounded **`20s` timeout**.
 - **Fallback Reports (Core NATS / Health Provider Failure):**

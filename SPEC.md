@@ -1439,8 +1439,8 @@ type CloudHealthNotification struct {
 }
 ```
 
-- `BuildCloudHealthNotification(...)` validates the payload against `agentcore.HealthPayload`, enforces `0 <= Sanity <= 100`, converts applied `UUID` to `uint64` (`""` -> `0`; invalid numeric UUID -> reject), sets `Serial`, and strips internal NATS metadata from the wire payload.
-- `Data` is mandatory (defaulting to `{}` if empty) and carries the OLG-defined `network` + `system` check results (`agentcore.HealthPayload`) verbatim (config `metrics.health` follows OpenWiFi `metrics.health.yml`, while `ra-wlan-cloud-ucentralgw` `AP_Process_healthcheck.cpp` requires `uuid`, `sanity`, and `data` without strict `data` schema validation).
+- `BuildCloudHealthNotification(...)` validates the payload using `agentcore.ValidateHealthPayload` (rejecting empty, `null`, missing `network`/`system`, or malformed payloads rather than falling back to `{}`), enforces `0 <= Sanity <= 100`, converts applied `UUID` to `uint64` (`""` -> `0`; invalid numeric UUID -> reject), sets `Serial`, and strips internal NATS metadata from the wire payload.
+- `Data` is mandatory and carries the validated OLG-defined `network` + `system` check results (`agentcore.HealthPayload`) verbatim (config `metrics.health` follows OpenWiFi `metrics.health.yml`, while `ra-wlan-cloud-ucentralgw` `AP_Process_healthcheck.cpp` requires `uuid`, `sanity`, and `data` without strict `data` schema validation).
 
 ### Queueing & Reconnect Semantics
 - **External Single-Slot Coalescer:** Keep `HealthCoalescer` **outside** `PriorityScheduler` (since `PriorityScheduler` is strictly FIFO). `HealthCoalescer` has a capacity of 1: whenever a new health report arrives from NATS, it overwrites the previous report in the slot.

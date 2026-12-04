@@ -1419,8 +1419,11 @@ The uCentral client owns the periodic health reporting timer and queries downstr
 ### Timer-Driven Request/Reply Architecture (`pkg/nats/client.go`, `pkg/config`, `cmd/ucentral-client`)
 - **Reporting Timer & Interval:** `olg-ucentral-client` owns the periodic health reporting timer using `metrics.health.interval` (`60 <= interval <= 86400`, OLG-local default **`120s`**).
   - Reject out-of-range intervals (`<= 0`, non-integer, `< 60s`, or `> 86400s`) during configuration validation **before** committing to JetStream KV (include boundary tests for `59`, `60`, `86400`, `86401`, and large integers).
-  - Reset the reporting timer using overflow-safe duration arithmetic when the applied reporting interval changes (a UUID change alone does **not** trigger immediate health reporting).
-  - Retain the previous reporting interval if validation or configuration application fails.
+  - **Activate on KV Commit:** Update the health reporting interval **immediately after** the desired configuration is validated and successfully committed to the JetStream KV bucket—do **not** wait for downstream configuration application confirmation from VyOS or any other agent.
+  - **Startup & KV Recovery:** Load the reporting interval from the desired configuration stored in JetStream KV (falling back to the `120s` OLG-local default if no configuration is available).
+  - **Failure Isolation:** Retain the current interval if configuration validation or KV persistence fails; downstream configuration application failures shall **not** cause `olg-ucentral-client` to revert its reporting interval.
+  - Reset the reporting timer using overflow-safe duration arithmetic only when the interval changes (a UUID change alone does **not** trigger immediate health reporting).
+  - Continue using the **last known applied configuration UUID** (or `0` if unknown) for health notifications, independently of the desired configuration UUID.
 - **Health Target:** Use an independent `cfg.NATS.HealthTarget` configuration field (default `"appliance"`, querying `health.get.appliance` served by `olg-host-ubuntu-natsagent`), keeping `cfg.NATS.Target` as `"vyos"` for config, status, and state operations. Standalone VyOS `health.get.vyos` responder support is deferred to a future phase (if `HealthTarget` is pointed at a target with no `health.get.<target>` responder, `RequestHealth` returns missing responder and emits the `health-provider` fallback report).
 - **Request Execution:** On every reporting cycle when the WebSocket is available, request health via `agentcore.RequestHealth(ctx, cfg.NATS.HealthTarget)` with a bounded **`20s` timeout**.
 - **Fallback Reports (Core NATS / Health Provider Failure):**

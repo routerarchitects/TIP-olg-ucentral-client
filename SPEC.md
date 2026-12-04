@@ -1409,3 +1409,53 @@ The uCentral client must not register a NATS responder for `status.get.<target>`
     *   `TestState_WiredOnlyRouter`: Validates that purely wired router telemetry emits `radios: []` without schema validation error.
 *   **Dual-Stack Interface Telemetry Tests (IPv4 & IPv6 Preservation):**
     *   `TestState_DualStack_IPv4_IPv6_Preservation`: Simulates downstream agent publishing dual-stack telemetry over NATS containing both `interfaces[].ipv4` (`addresses: ["192.168.1.1/24"]`, `dhcp_server`, `leases`) and `interfaces[].ipv6_addresses` as schema-compliant objects (`[{"address": "2001:db8::1/64", "valid": 3600}]`), plus `interfaces[].ipv6_leases` (`[{"addresses": ["2001:db8::100"], "hostname": "client-1"}]`). Verifies that uCentral Client state transformation preserves all IPv4 and IPv6 object structures verbatim across NATS-to-WebSocket conversion via lossless validated JSON forwarding without unmarshaling failures, schema violations, or silent field dropping.
+
+---
+
+## Health Reporting (`healthcheck`)
+
+The uCentral client owns the periodic health reporting timer and queries downstream health via NATS request/reply (`health.get.<HealthTarget>`) to build and send the cloud `healthcheck` JSON-RPC notification (periodic reporting only; on-demand `healthcheck` is deferred to a separate requirement).
+
+### Timer-Driven Request/Reply Architecture (`pkg/nats/client.go`, `pkg/config`, `cmd/ucentral-client`)
+- **Reporting Timer & Interval:** `olg-ucentral-client` owns the periodic health reporting timer using `metrics.health.interval` (`60 <= interval <= 86400`, OLG-local default **`120s`**).
+  - Reject out-of-range intervals (`<= 0`, non-integer, `< 60s`, or `> 86400s`) during configuration validation **before** committing to JetStream KV (include boundary tests for `59`, `60`, `86400`, `86401`, and large integers).
+  - **Activate on KV Commit:** Update the health reporting interval **immediately after** the desired configuration is validated and successfully committed to the JetStream KV bucket—do **not** wait for downstream configuration application confirmation from VyOS or any other agent.
+  - **Startup & KV Recovery:** Load the reporting interval from the desired configuration stored in JetStream KV (falling back to the `120s` OLG-local default if no configuration is available).
+  - **Failure Isolation:** Retain the current interval if configuration validation or KV persistence fails; downstream configuration application failures shall **not** cause `olg-ucentral-client` to revert its reporting interval.
+  - Reset the reporting timer using overflow-safe duration arithmetic only when the interval changes (a UUID change alone does **not** trigger immediate health reporting).
+  - Continue using the **last known applied configuration UUID** (or `0` if unknown) for health notifications, independently of the desired configuration UUID.
+- **Health Target:** Use an independent `cfg.NATS.HealthTarget` configuration field (default `"appliance"`, querying `health.get.appliance` served by `olg-host-ubuntu-natsagent`), keeping `cfg.NATS.Target` as `"vyos"` for config, status, and state operations. Standalone VyOS `health.get.vyos` responder support is deferred to a future phase (if `HealthTarget` is pointed at a target with no `health.get.<target>` responder, `RequestHealth` returns missing responder and emits the `health-provider` fallback report).
+- **Request Execution:** On every reporting cycle when the WebSocket is available, request health via `agentcore.RequestHealth(ctx, cfg.NATS.HealthTarget)` with a bounded **`20s` timeout**.
+- **Fallback Reports (Core NATS / Health Provider Failure):**
+  - If Core NATS is unavailable, generate a fallback report with `sanity: 0` and payload:
+    `{"network":{},"system":{"nats":{"status":"fail","reason":"nats_disconnected"}}}`
+  - If Core NATS is connected but `RequestHealth` fails or times out, generate a fallback report with `sanity: 0` and payload:
+    `{"network":{},"system":{"health-provider":{"status":"fail","reason":"<reason>"}}}`
+    (distinguishing timeout, missing responder, or invalid response, e.g. `health_request_timeout`, `health_provider_unavailable`, `health_invalid_response`, `health_request_failed`).
+  - Both fallback reports must use the **last known applied configuration UUID** (or `0` if no applied UUID is known); **never** use the desired configuration UUID.
+  - The next successful reporting cycle automatically supersedes any previously reported failure.
+
+### Cloud Contract (`pkg/contracts/health.go`)
+
+```go
+type CloudHealthParams struct {
+    Serial string          `json:"serial"`
+    UUID   uint64          `json:"uuid"`
+    Sanity int             `json:"sanity"`
+    Data   json.RawMessage `json:"data"`
+}
+
+type CloudHealthNotification struct {
+    JSONRPC string            `json:"jsonrpc"`
+    Method  string            `json:"method"`
+    Params  CloudHealthParams `json:"params"`
+}
+```
+
+- `BuildCloudHealthNotification(...)` validates the payload using `agentcore.ValidateHealthPayload` (rejecting empty, `null`, missing `network`/`system`, or malformed payloads rather than falling back to `{}`), enforces `0 <= Sanity <= 100`, converts applied `UUID` to `uint64` (`""` -> `0`; invalid numeric UUID -> reject), sets `Serial`, and strips internal NATS metadata from the wire payload.
+- `Data` is mandatory and carries the validated OLG-defined `network` + `system` check results (`agentcore.HealthPayload`) verbatim (config `metrics.health` follows OpenWiFi `metrics.health.yml`, while `ra-wlan-cloud-ucentralgw` `AP_Process_healthcheck.cpp` requires `uuid`, `sanity`, and `data` without strict `data` schema validation).
+
+### Loop, Queueing & Disconnect Semantics
+- **No Subscription or Coalescer:** Remove periodic `SubscribeHealth` and `HealthCoalescer`.
+- **Non-Overlapping Loop:** Run one cancellable, non-overlapping reporting loop. Skip missed reporting cycles (no backlog).
+- **WebSocket Disconnects & Priority:** Do **not** buffer or retry health notifications across WebSocket disconnections; only run/enqueue to `PriorityHigh` (Priority 1) when the WebSocket is available. Record drops/failures under a dedicated health failure metric (not `audit_delivery_failure`).

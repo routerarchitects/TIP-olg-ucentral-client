@@ -1414,13 +1414,22 @@ The uCentral client must not register a NATS responder for `status.get.<target>`
 
 ## Health Reporting (`healthcheck`)
 
-The uCentral client bridges internal `health.<target>` NATS messages to the cloud `healthcheck` JSON-RPC notification (periodic reporting only; on-demand `healthcheck` is deferred to a separate requirement).
+The uCentral client owns the periodic health reporting timer and queries downstream health via NATS request/reply (`health.get.<HealthTarget>`) to build and send the cloud `healthcheck` JSON-RPC notification (periodic reporting only; on-demand `healthcheck` is deferred to a separate requirement).
 
-### NATS Subscription (`pkg/nats/client.go` & `pkg/config`)
-- Introduce an independent `cfg.NATS.HealthTarget` configuration field instead of reusing `cfg.NATS.Target`.
-  - `cfg.NATS.Target` must remain `"vyos"` for configuration, status, operational state, and on-demand state routing.
-  - `cfg.NATS.HealthTarget` defaults to `"appliance"` for appliance deployments using `olg-host-ubuntu-natsagent` (subscribing to `health.appliance`), and can be set to `"vyos"` for standalone deployments without the host aggregator.
-- Replace the `SubscribeHealth` placeholder with a typed subscription to `agentcore.SubscribeHealth` on `cfg.NATS.HealthTarget`, registered in `main.go` and restored on NATS client recovery without duplicate subscriptions.
+### Timer-Driven Request/Reply Architecture (`pkg/nats/client.go`, `pkg/config`, `cmd/ucentral-client`)
+- **Reporting Timer & Interval:** `olg-ucentral-client` owns the periodic health reporting timer using `metrics.health.interval` from the **successfully applied configuration**, with an OLG-local default of **`120s`** (2 minutes).
+  - Reset the reporting timer when the applied reporting interval changes (a UUID change alone does **not** trigger immediate health reporting).
+  - Retain the previous reporting interval if configuration application fails.
+- **Health Target:** Use an independent `cfg.NATS.HealthTarget` configuration field (`"appliance"` for Ubuntu-based appliance deployments, `"vyos"` for standalone VyOS deployments), keeping `cfg.NATS.Target` as `"vyos"` for config, status, and state operations.
+- **Request Execution:** On every reporting cycle when the WebSocket is available, request health via `agentcore.RequestHealth(ctx, cfg.NATS.HealthTarget)` with a bounded **`20s` timeout**.
+- **Fallback Reports (Core NATS / Health Provider Failure):**
+  - If Core NATS is unavailable, generate a fallback report with `sanity: 0` and payload:
+    `{"network":{},"system":{"nats":{"status":"fail","reason":"nats_disconnected"}}}`
+  - If Core NATS is connected but `RequestHealth` fails or times out, generate a fallback report with `sanity: 0` and payload:
+    `{"network":{},"system":{"health-provider":{"status":"fail","reason":"<reason>"}}}`
+    (distinguishing timeout, missing responder, or invalid response, e.g. `health_request_timeout`, `health_provider_unavailable`, `health_invalid_response`, `health_request_failed`).
+  - Both fallback reports must use the **last known applied configuration UUID** (or `0` if no applied UUID is known); **never** use the desired configuration UUID.
+  - The next successful reporting cycle automatically supersedes any previously reported failure.
 
 ### Cloud Contract (`pkg/contracts/health.go`)
 
@@ -1442,6 +1451,7 @@ type CloudHealthNotification struct {
 - `BuildCloudHealthNotification(...)` validates the payload using `agentcore.ValidateHealthPayload` (rejecting empty, `null`, missing `network`/`system`, or malformed payloads rather than falling back to `{}`), enforces `0 <= Sanity <= 100`, converts applied `UUID` to `uint64` (`""` -> `0`; invalid numeric UUID -> reject), sets `Serial`, and strips internal NATS metadata from the wire payload.
 - `Data` is mandatory and carries the validated OLG-defined `network` + `system` check results (`agentcore.HealthPayload`) verbatim (config `metrics.health` follows OpenWiFi `metrics.health.yml`, while `ra-wlan-cloud-ucentralgw` `AP_Process_healthcheck.cpp` requires `uuid`, `sanity`, and `data` without strict `data` schema validation).
 
-### Queueing & Reconnect Semantics
-- **External Single-Slot Coalescer:** Keep `HealthCoalescer` **outside** `PriorityScheduler` (since `PriorityScheduler` is strictly FIFO). `HealthCoalescer` has a capacity of 1: whenever a new health report arrives from NATS, it overwrites the previous report in the slot.
-- **Dispatch & Metrics:** Only push to `PriorityHigh` (Priority 1) when the WebSocket is connected and ready to send, so old reports never pile up in the FIFO queue during disconnects. Record drops/failures under a dedicated health failure metric (not `audit_delivery_failure`).
+### Loop, Queueing & Disconnect Semantics
+- **No Subscription or Coalescer:** Remove periodic `SubscribeHealth` and `HealthCoalescer`.
+- **Non-Overlapping Loop:** Run one cancellable, non-overlapping reporting loop. Skip missed reporting cycles (no backlog).
+- **WebSocket Disconnects & Priority:** Do **not** buffer or retry health notifications across WebSocket disconnections; only run/enqueue to `PriorityHigh` (Priority 1) when the WebSocket is available. Record drops/failures under a dedicated health failure metric (not `audit_delivery_failure`).

@@ -1417,7 +1417,7 @@ The uCentral client must not register a NATS responder for `status.get.<target>`
 The uCentral client owns the periodic health reporting timer and queries downstream health via NATS request/reply (`health.get.<HealthTarget>`) to build and send the cloud `healthcheck` JSON-RPC notification (periodic reporting only; on-demand `healthcheck` is deferred to a separate requirement).
 
 ### Timer-Driven Request/Reply Architecture (`pkg/nats/client.go`, `pkg/config`, `cmd/ucentral-client`)
-- **Reporting Timer & Interval:** `olg-ucentral-client` owns the periodic health reporting timer using `metrics.health.interval` from the **successfully applied configuration**, with an OLG-local default of **`120s`** (2 minutes).
+- **Reporting Timer & Interval:** `olg-ucentral-client` owns the periodic health reporting timer using `metrics.health.interval` (`60 <= interval <= 86400`) from the **successfully applied configuration**, with an OLG-local default of **`120s`** (2 minutes).
   - Reset the reporting timer when the applied reporting interval changes (a UUID change alone does **not** trigger immediate health reporting).
   - Retain the previous reporting interval if configuration application fails.
 - **Health Target:** Use an independent `cfg.NATS.HealthTarget` configuration field (`"appliance"` for Ubuntu-based appliance deployments, `"vyos"` for standalone VyOS deployments), keeping `cfg.NATS.Target` as `"vyos"` for config, status, and state operations.

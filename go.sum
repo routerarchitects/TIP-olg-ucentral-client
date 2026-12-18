@@ -1,5 +1,5 @@
-github.com/Telecominfraproject/olg-nats-agent-core v0.1.0 h1:4/f/kkKVBILFf8MfPio6Tl4TdBsphj39xv0b9U3q9m4=
-github.com/Telecominfraproject/olg-nats-agent-core v0.1.0/go.mod h1:x8jwIaFuqLgkccYWxVEteQO5SXyYDvug901Ig2SPY5g=
+github.com/Telecominfraproject/olg-nats-agent-core v0.2.0 h1:ymqFrGQdEaDnTVs1UDiqXmsDd+WZgjc5uSk6wIlI/LE=
+github.com/Telecominfraproject/olg-nats-agent-core v0.2.0/go.mod h1:x8jwIaFuqLgkccYWxVEteQO5SXyYDvug901Ig2SPY5g=
 github.com/antithesishq/antithesis-sdk-go v0.7.2-default-no-op h1:p2zFsAzvhIpFya8AIOHIbWf7NGvO34QpLGclyf7nXj8=
 github.com/antithesishq/antithesis-sdk-go v0.7.2-default-no-op/go.mod h1:FQyySiasQQM8735Ddel3MRojmy4dA1IqCeyJ5jmPMbI=
 github.com/google/go-tpm v0.9.8 h1:slArAR9Ft+1ybZu0lBwpSmpwhRXaa85hWtMinMyRAWo=

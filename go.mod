@@ -3,7 +3,7 @@ module github.com/routerarchitects/TIP-olg-ucentral-client
 go 1.26.10
 
 require (
-	github.com/Telecominfraproject/olg-nats-agent-core v0.1.0
+	github.com/Telecominfraproject/olg-nats-agent-core v0.2.0
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/joho/godotenv v1.5.1
